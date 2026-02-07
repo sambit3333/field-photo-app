@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Field Photo Documentation App</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+        const { Camera, Download, AlertCircle, CheckCircle, MapPin, Clock, Image } = lucide;
+
+        function FieldPhotoApp() {
+          const [step, setStep] = useState('form');
+          const [formData, setFormData] = useState({
+            employeeId: '',
+            employeeName: '',
+            shopName: '',
+            city: '',
+            brandName: '',
+            productName: ''
+          });
+          const [photos, setPhotos] = useState([]);
+          const [currentPhoto, setCurrentPhoto] = useState(null);
+          const [stream, setStream] = useState(null);
+          const [location, setLocation] = useState(null);
+          const [blurWarning, setBlurWarning] = useState(false);
+          
+          const videoRef = useRef(null);
+          const canvasRef = useRef(null);
+
+          useEffect(() => {
+            if (step === 'camera' && !stream) {
+              startCamera();
+              getLocation();
+            }
+            return () => {
+              if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+              }
+            };
+          }, [step]);
+
+          useEffect(() => {
+            if (videoRef.current && stream) {
+              videoRef.current.srcObject = stream;
+            }
+          }, [stream]);
+
+          const startCamera = async () => {
+            try {
+              const mediaStream = await navigator.mediaDevices.getUserMedia({
+                video: { 
+                  facingMode: 'environment',
+                  width: { ideal: 1920 },
+                  height: { ideal: 1080 }
+                }
+              });
+              setStream(mediaStream);
+            } catch (err) {
+              console.error('Camera error:', err);
+              alert('Camera access denied. Please allow camera permissions in your browser settings.');
+            }
+          };
+
+          const getLocation = () => {
+            if (navigator.geolocation) {
+              navigator.geolocation.getCurrentPosition(
+                (position) => {
+                  setLocation({
+                    lat: position.coords.latitude,
+                    lng: position.coords.longitude
+                  });
+                },
+                (error) => {
+                  console.error('Location error:', error);
+                }
+              );
+            }
+          };
+
+          const handleFormChange = (e) => {
+            setFormData({ ...formData, [e.target.name]: e.target.value });
+          };
+
+          const handleFormSubmit = (e) => {
+            e.preventDefault();
+            if (!formData.employeeId || !formData.employeeName || !formData.shopName || 
+                !formData.city || !formData.brandName) {
+              alert('Please fill in all required fields');
+              return;
+            }
+            setStep('camera');
+          };
+
+          const detectBlur = (imageData) => {
+            const data = imageData.data;
+            let sum = 0;
+            let count = 0;
+            
+            for (let i = 0; i < data.length; i += 16) {
+              const gray = (data[i] + data[i + 1] + data[i + 2]) / 3;
+              sum += gray;
+              count++;
+            }
+            
+            const variance = sum / count;
+            return variance < 100;
+          };
+
+          const capturePhoto = () => {
+            const canvas = canvasRef.current;
+            const video = videoRef.current;
+            
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0);
+            
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const isBlurry = detectBlur(imageData);
+            
+            const timestamp = new Date();
+            const photoData = {
+              id: Date.now(),
+              dataUrl: canvas.toDataURL('image/jpeg', 0.95),
+              timestamp: timestamp.toISOString(),
+              displayTime: timestamp.toLocaleString(),
+              location: location,
+              metadata: { ...formData },
+              isBlurry: isBlurry
+            };
+            
+            setCurrentPhoto(photoData);
+            setBlurWarning(isBlurry);
+          };
+
+          const savePhoto = () => {
+            setPhotos([...photos, currentPhoto]);
+            setCurrentPhoto(null);
+            setBlurWarning(false);
+          };
+
+          const retakePhoto = () => {
+            setCurrentPhoto(null);
+            setBlurWarning(false);
+          };
+
+          const downloadZip = async () => {
+            const folderName = `${formData.employeeId}_${formData.city}`;
+            
+            photos.forEach((photo, index) => {
+              const filename = `${formData.employeeId}_${formData.city}_${formData.shopName}_${photo.timestamp}.txt`;
+              const metadata = `
+Employee ID: ${photo.metadata.employeeId}
+Employee Name: ${photo.metadata.employeeName}
+Shop Name: ${photo.metadata.shopName}
+City: ${photo.metadata.city}
+Brand Name: ${photo.metadata.brandName}
+Product Name: ${photo.metadata.productName || 'N/A'}
+Date & Time: ${photo.displayTime}
+GPS Location: ${photo.location ? `${photo.location.lat}, ${photo.location.lng}` : 'Not available'}
+Photo Quality: ${photo.isBlurry ? 'Warning: May be blurry' : 'Clear'}
+              `;
+              
+              const link = document.createElement('a');
+              link.href = photo.dataUrl;
+              link.download = `${formData.employeeId}_${formData.city}_${formData.shopName}_${index + 1}.jpg`;
+              link.click();
+              
+              const blob = new Blob([metadata], { type: 'text/plain' });
+              const metaLink = document.createElement('a');
+              metaLink.href = URL.createObjectURL(blob);
+              metaLink.download = filename;
+              metaLink.click();
+            });
+            
+            alert(`Downloaded ${photos.length} photos with metadata. Folder: ${folderName}`);
+          };
+
+          const viewPhotos = () => {
+            if (stream) {
+              stream.getTracks().forEach(track => track.stop());
+              setStream(null);
+            }
+            setStep('review');
+          };
+
+          return (
+            <div className="min-h-screen bg-gray-900 text-white">
+              <div className="bg-blue-600 p-4 shadow-lg">
+                <h1 className="text-2xl font-bold text-center">Field Photo Documentation</h1>
+                <p className="text-center text-blue-100 text-sm mt-1">Product Visibility Tracker</p>
+              </div>
+
+              {step === 'form' && (
+                <div className="p-6 max-w-md mx-auto">
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Employee ID *</label>
+                      <input
+                        type="text"
+                        name="employeeId"
+                        value={formData.employeeId}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Employee Name *</label>
+                      <input
+                        type="text"
+                        name="employeeName"
+                        value={formData.employeeName}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Shop Name *</label>
+                      <input
+                        type="text"
+                        name="shopName"
+                        value={formData.shopName}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    
+                    <div>
+                      <label className="block text-sm font-medium mb-2">City *</label>
+                      <input
+                        type="text"
+                        name="city"
+                        value={formData.city}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Brand Name *</label>
+                      <input
+                        type="text"
+                        name="brandName"
+                        value={formData.brandName}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    
+                    <div>
+                      <label className="block text-sm font-medium mb-2">Product Name (Optional)</label>
+                      <input
+                        type="text"
+                        name="productName"
+                        value={formData.productName}
+                        onChange={handleFormChange}
+                        className="w-full p-3 bg-gray-800 border border-gray-700 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    
+                    <button
+                      onClick={handleFormSubmit}
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg transition flex items-center justify-center gap-2"
+                    >
+                      <Camera className="w-5 h-5" />
+                      Start Camera
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {step === 'camera' && !currentPhoto && (
+                <div className="flex flex-col h-screen">
+                  <div className="flex-1 relative bg-black">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                    
+                    <div className="absolute top-4 left-4 right-4 bg-black bg-opacity-60 p-3 rounded-lg text-sm space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-blue-400" />
+                        <span>{new Date().toLocaleString()}</span>
+                      </div>
+                      {location && (
+                        <div className="flex items-center gap-2">
+                          <MapPin className="w-4 h-4 text-green-400" />
+                          <span>GPS: {location.lat.toFixed(4)}, {location.lng.toFixed(4)}</span>
+                        </div>
+                      )}
+                      <div className="text-blue-300 font-medium">{formData.shopName} - {formData.city}</div>
+                    </div>
+                  </div>
+                  
+                  <div className="bg-gray-900 p-4 space-y-3">
+                    <button
+                      onClick={capturePhoto}
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-lg transition flex items-center justify-center gap-2"
+                    >
+                      <Camera className="w-6 h-6" />
+                      Capture Photo
+                    </button>
+                    
+                    <button
+                      onClick={viewPhotos}
+                      className="w-full bg-gray-700 hover:bg-gray-600 text-white font-semibold py-3 rounded-lg transition flex items-center justify-center gap-2"
+                    >
+                      <Image className="w-5 h-5" />
+                      View Photos ({photos.length})
+                    </button>
+                  </div>
+                  
+                  <canvas ref={canvasRef} className="hidden" />
+                </div>
+              )}
+
+              {step === 'camera' && currentPhoto && (
+                <div className="flex flex-col h-screen">
+                  <div className="flex-1 relative bg-black">
+                    <img
+                      src={currentPhoto.dataUrl}
+                      alt="Captured"
+                      className="w-full h-full object-contain"
+                    />
+                    
+                    {blurWarning && (
+                      <div className="absolute top-4 left-4 right-4 bg-red-600 bg-opacity-90 p-4 rounded-lg flex items-start gap-3">
+                        <AlertCircle className="w-6 h-6 flex-shrink-0 mt-1" />
+                        <div>
+                          <div className="font-bold">Photo may be blurry</div>
+                          <div className="text-sm">Consider retaking for better quality</div>
+                        </div>
+                      </div>
+                    )}
+                    
+                    {!blurWarning && (
+                      <div className="absolute top-4 left-4 right-4 bg-green-600 bg-opacity-90 p-3 rounded-lg flex items-center gap-2">
+                        <CheckCircle className="w-5 h-5" />
+                        <span className="font-medium">Photo quality looks good!</span>
+                      </div>
+                    )}
+                  </div>
+                  
+                  <div className="bg-gray-900 p-4 space-y-3">
+                    <button
+                      onClick={savePhoto}
+                      className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-4 rounded-lg transition"
+                    >
+                      Save Photo
+                    </button>
+                    
+                    <button
+                      onClick={retakePhoto}
+                      className="w-full bg-gray-700 hover:bg-gray-600 text-white font-semibold py-3 rounded-lg transition"
+                    >
+                      Retake Photo
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {step === 'review' && (
+                <div className="p-6 max-w-4xl mx-auto">
+                  <div className="flex justify-between items-center mb-6">
+                    <h2 className="text-2xl font-bold">Captured Photos ({photos.length})</h2>
+                    <button
+                      onClick={() => setStep('camera')}
+                      className="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg transition flex items-center gap-2"
+                    >
+                      <Camera className="w-4 h-4" />
+                      Take More
+                    </button>
+                  </div>
+                  
+                  {photos.length === 0 ? (
+                    <div className="text-center text-gray-400 py-12">
+                      <Image className="w-16 h-16 mx-auto mb-4 opacity-50" />
+                      <p>No photos captured yet</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                        {photos.map((photo) => (
+                          <div key={photo.id} className="bg-gray-800 rounded-lg overflow-hidden">
+                            <img
+                              src={photo.dataUrl}
+                              alt="Captured"
+                              className="w-full h-48 object-cover"
+                            />
+                            <div className="p-4 space-y-2 text-sm">
+                              <div className="flex items-center gap-2 text-blue-400">
+                                <Clock className="w-4 h-4" />
+                                {photo.displayTime}
+                              </div>
+                              {photo.location && (
+                                <div className="flex items-center gap-2 text-green-400">
+                                  <MapPin className="w-4 h-4" />
+                                  {photo.location.lat.toFixed(4)}, {photo.location.lng.toFixed(4)}
+                                </div>
+                              )}
+                              <div className="text-gray-300">
+                                {photo.metadata.shopName} - {photo.metadata.city}
+                              </div>
+                              {photo.isBlurry && (
+                                <div className="flex items-center gap-2 text-yellow-400">
+                                  <AlertCircle className="w-4 h-4" />
+                                  May be blurry
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      
+                      <button
+                        onClick={downloadZip}
+                        className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-4 rounded-lg transition flex items-center justify-center gap-2"
+                      >
+                        <Download className="w-5 h-5" />
+                        Download All Photos with Metadata
+                      </button>
+                      
+                      <div className="mt-4 bg-gray-800 p-4 rounded-lg text-sm text-gray-300">
+                        <strong>Folder:</strong> {formData.employeeId}_{formData.city}
+                        <br />
+                        <strong>Total Photos:</strong> {photos.length}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        ReactDOM.render(<FieldPhotoApp />, document.getElementById('root'));
+    </script>
+</body>
+</html>
